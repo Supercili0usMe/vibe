@@ -18,7 +18,16 @@ export async function fetchCatalog(): Promise<ModelCatalog | null> {
 	try {
 		const response = await fetch(modelCatalogURL, { method: 'GET', signal: AbortSignal.timeout(10_000) })
 		if (!response.ok) return null
-		return normalizeCatalog(await response.json())
+		const live = normalizeCatalog(await response.json())
+		if (!live) return null
+		// This build includes an engine the upstream catalog may not list yet.
+		// Keep its verified bundled entry while taking all other updates and
+		// defaults from upstream; a future upstream entry takes precedence.
+		const gigaam = bundledCatalog.models.find((model) => model.id === 'gigaam-v4-e2e-rnnt')
+		if (gigaam && !live.models.some((model) => model.id.toLowerCase() === gigaam.id)) {
+			live.models.push(gigaam)
+		}
+		return live
 	} catch (error) {
 		console.warn('[models] using the bundled catalog:', error)
 		return null

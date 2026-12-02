@@ -91,6 +91,28 @@
 			}
 		},
 		{
+			"id": "gigaam-v4-e2e-rnnt",
+			"name": "GigaAM v4 E2E RNN-T",
+			"languages": [
+				"ru",
+				"en"
+			],
+			"tags": [],
+			"publisher": {
+				"name": "Sber",
+				"url": "https://huggingface.co/ai-sage/GigaAM-v4"
+			},
+			"license": "MIT",
+			"url": "https://huggingface.co/70sh1/gigaam-v4-e2e-rnnt-gguf/resolve/main/gigaam-v4-e2e-rnnt-Q8_0.gguf",
+			"size": 255076352,
+			"sha256": "debd6179b9948beba5c60c0944285e577f732610dd50dee1233884e4b46e3e29",
+			"minAppVersion": "3.4.0",
+			"description": {
+				"en-US": "Russian and English transcription with punctuation. Requires this GigaAM-enabled Vibe build.",
+				"ru-RU": "Распознавание русской и английской речи с пунктуацией. Требуется эта сборка Vibe с поддержкой GigaAM."
+			}
+		},
+		{
 			"id": "whisper-large-v3-turbo-he",
 			"name": "Whisper Large v3 Turbo Hebrew",
 			"languages": [

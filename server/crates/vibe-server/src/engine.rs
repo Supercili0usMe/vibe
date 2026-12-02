@@ -2,6 +2,8 @@ use anyhow::{bail, Context as _};
 use serde::Serialize;
 use whisper_rs::{ContextOptions, Segment, StreamCallbacks, TranscribeOptions, TranscribeResult, Word};
 
+mod gigaam;
+
 /// Centiseconds per encoder frame of the Parakeet and Nemotron FastConformers (80 ms).
 const FRAME_CS: i64 = 8;
 
@@ -33,6 +35,10 @@ pub enum Engine {
         model: Box<zipformer_rs::Model>,
         vad: Option<(String, vad_rs::Vad)>,
     },
+    Gigaam {
+        model: Box<gigaam_rs::Model>,
+        vad: Option<(String, vad_rs::Vad)>,
+    },
 }
 
 /// The engine a GGUF file belongs to, decided from its metadata alone.
@@ -41,6 +47,7 @@ pub enum GgufModel {
     Nemotron,
     Parakeet,
     Zipformer,
+    Gigaam,
 }
 
 /// Whether the file starts with the GGUF magic. Whisper models use the older
@@ -54,8 +61,8 @@ pub fn is_gguf(path: &str) -> bool {
 
 /// Identifies a GGUF model by `general.architecture` and its head, without
 /// loading tensor data: `zipformer2` is Zipformer, `parakeet` is Parakeet
-/// (TDT) or Nemotron (RNN-T). Never by its name: a fine-tune or a re-export
-/// of either is the same model to the engine, whoever published it.
+/// (TDT) or Nemotron (RNN-T), and `gigaam` is GigaAM. Never by the filename:
+/// renaming a model or publishing a re-export does not select a different engine.
 pub fn probe_gguf(path: &str) -> anyhow::Result<(GgufModel, EngineCapabilities)> {
     let architecture = match zipformer_rs::Model::metadata(path) {
         Ok(info) => {
@@ -67,8 +74,11 @@ pub fn probe_gguf(path: &str) -> anyhow::Result<(GgufModel, EngineCapabilities)>
         Err(zipformer_rs::Error::UnsupportedArchitecture(architecture)) => architecture,
         Err(err) => return Err(err).context("failed to read GGUF metadata"),
     };
+    if architecture == "gigaam" {
+        return gigaam::metadata(path).map(|capabilities| (GgufModel::Gigaam, capabilities));
+    }
     if architecture != "parakeet" {
-        bail!("unsupported GGUF architecture '{architecture}'; expected parakeet or zipformer2");
+        bail!("unsupported GGUF architecture '{architecture}'; expected parakeet, zipformer2 or gigaam");
     }
     match parakeet_rs::Model::metadata(path) {
         Ok(info) if info.head_kind == "tdt" => {
@@ -112,6 +122,7 @@ impl Engine {
             Self::Nemotron { model, .. } => model.on_gpu(),
             Self::Parakeet { model, .. } => model.on_gpu(),
             Self::Zipformer { model, .. } => model.on_gpu(),
+            Self::Gigaam { model, .. } => model.on_gpu(),
         }
     }
 
@@ -133,6 +144,10 @@ impl Engine {
             },
             GgufModel::Zipformer => Self::Zipformer {
                 model: Box::new(zipformer_rs::Model::load_with(path, !options.no_gpu)?),
+                vad: None,
+            },
+            GgufModel::Gigaam => Self::Gigaam {
+                model: Box::new(gigaam_rs::Model::load_with(path, !options.no_gpu)?),
                 vad: None,
             },
         })
@@ -247,6 +262,7 @@ impl Engine {
                 }
             }
             Self::Zipformer { model, vad } => zipformer_transcribe(model, vad, samples, options, callbacks)?,
+            Self::Gigaam { model, vad } => gigaam::transcribe(model, vad, samples, options, callbacks)?,
         };
         // These engines trim each sentence, where a whisper segment opens with
         // its own space; `TranscribeResult::text` joins on that space.
@@ -267,6 +283,9 @@ impl Engine {
             }
             Self::Zipformer { model, .. } => {
                 gguf_capabilities("zipformer", model.info().languages.clone(), model.info().language_detection)
+            }
+            Self::Gigaam { model, .. } => {
+                gguf_capabilities("gigaam", model.info().languages.clone(), model.info().language_detection)
             }
         }
     }

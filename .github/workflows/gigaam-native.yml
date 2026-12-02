@@ -1,0 +1,92 @@
+name: GigaAM Native CPU
+
+on:
+  push:
+    branches:
+      - feat/gigaam-v4
+    paths:
+      - server/**
+      - .github/workflows/gigaam-native.yml
+      - plans/gigaam-v4/gigaam_native_001.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: server
+    shell: bash
+
+jobs:
+  cpu:
+    name: CPU / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      VIBE_SERVER_WINDOWS_LIB_FLAVOR: msvc
+      RUST_BACKTRACE: 1
+      PYTHONUTF8: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: astral-sh/setup-uv@v5
+      - uses: getchore/setup-chore@v1
+
+      - name: Install libclang (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+
+      - name: Configure libclang (Windows MSVC)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $llvm = "C:\Program Files\LLVM\bin"
+          if (-not (Test-Path "$llvm\libclang.dll")) {
+            choco install llvm -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "LLVM installation failed" }
+          }
+          if (-not (Test-Path "$llvm\libclang.dll")) { throw "libclang.dll is missing" }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $llvm | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      # Use the same headers and libraries as every other Vibe native engine.
+      # Vulkan/Metal may be linked, but every inference below explicitly selects CPU.
+      - name: Download Vibe's pinned GGML libraries
+        run: chore fetch-libs
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server -> target
+          key: gigaam-${{ matrix.target }}
+
+      - name: Download and verify the model, VAD and pinned RU/EN audio
+        run: uv run --no-project --python 3.12 ../plans/gigaam-v4/gigaam_native_001.py prepare --assets "$RUNNER_TEMP/gigaam-native-assets"
+
+      - name: Test native crate and server integration
+        run: cargo test --locked --release -p gigaam-rs -p vibe-server -- --test-threads=1
+
+      - name: Build the native CLI example and server
+        run: |
+          cargo build --locked --release -p gigaam-rs --example transcribe
+          cargo build --locked --release -p vibe-server --bin vibe-server
+
+      - name: Run exact RU/EN CPU transcripts and the explicit server VAD test
+        run: uv run --no-project --python 3.12 ../plans/gigaam-v4/gigaam_native_001.py smoke --assets "$RUNNER_TEMP/gigaam-native-assets"

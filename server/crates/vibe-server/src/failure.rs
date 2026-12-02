@@ -32,6 +32,8 @@ fn cause_code(cause: &(dyn std::error::Error + 'static), on_gpu: bool) -> Option
         matches!(error, nemotron_rs::Error::Backend(_))
     } else if let Some(error) = cause.downcast_ref::<zipformer_rs::Error>() {
         matches!(error, zipformer_rs::Error::Backend(_))
+    } else if let Some(error) = cause.downcast_ref::<gigaam_rs::Error>() {
+        matches!(error, gigaam_rs::Error::Backend(_))
     } else {
         false
     };
@@ -60,11 +62,12 @@ mod tests {
 
     #[test]
     fn a_backend_failure_on_the_gpu_is_a_gpu_error_for_every_engine() {
-        let errors: [anyhow::Error; 4] = [
+        let errors: [anyhow::Error; 5] = [
             whisper_rs::Error::Backend("encoder graph compute").into(),
             parakeet_rs::Error::Backend("ggml graph compute").into(),
             nemotron_rs::Error::Backend("ggml_backend_sched_alloc_graph").into(),
             zipformer_rs::Error::Backend("ggml_gallocr_alloc_graph").into(),
+            gigaam_rs::Error::Backend("ggml graph compute".into()).into(),
         ];
         for error in &errors {
             assert_eq!(failure_code(error, true), "gpu_error", "{error}");
@@ -87,16 +90,27 @@ mod tests {
             .context("Zipformer inference failed")
             .unwrap_err();
         assert_eq!(failure_code(&error, true), "gpu_error");
+        let error = Err::<(), _>(gigaam_rs::Error::Backend("ggml graph compute".into()))
+            .context("GigaAM inference failed")
+            .unwrap_err();
+        assert_eq!(failure_code(&error, true), "gpu_error");
+        assert_eq!(failure_code(&error, false), "internal_error");
     }
 
     #[test]
     fn load_and_logic_errors_are_not_gpu_errors() {
-        let errors: [anyhow::Error; 6] = [
+        let errors: [anyhow::Error; 8] = [
             whisper_rs::Error::Ggml("graph context").into(),
             whisper_rs::Error::LoadModel("model.bin".into()).into(),
             parakeet_rs::Error::Ggml("ggml_init").into(),
             nemotron_rs::Error::UnsupportedLanguage("xx".into()).into(),
             zipformer_rs::Error::Load("bad file".into()).into(),
+            gigaam_rs::Error::Load("bad file".into()).into(),
+            gigaam_rs::Error::InvalidMetadata {
+                key: "stt.gigaam.encoder.type",
+                message: "expected zapformer".into(),
+            }
+            .into(),
             anyhow::anyhow!("Parakeet does not support translation"),
         ];
         for error in &errors {
