@@ -94,11 +94,15 @@ fn link_platform() {
         }
         Ok("windows") => {
             println!("cargo:rustc-link-lib=static=ggml-vulkan");
-            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
+            let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+            if target_env == "gnu" {
                 for lib in ["stdc++", "gomp", "winpthread"] {
                     println!("cargo:rustc-link-lib=static={lib}");
                 }
                 println!("cargo:rustc-link-lib=m");
+            } else if target_env == "msvc" {
+                // ggml-cpu queries the Windows registry for CPU information.
+                println!("cargo:rustc-link-lib=advapi32");
             }
         }
         other => panic!("unsupported target OS: {other:?}"),
